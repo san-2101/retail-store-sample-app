@@ -4,7 +4,7 @@
 
 module "eks_addons" {
   source  = "aws-ia/eks-blueprints-addons/aws"
-  version = "~> 1.0"
+  version = "1.23.0"
 
   # Cluster information
   cluster_name      = module.retail_app_eks.cluster_name
