@@ -19,7 +19,8 @@ serviceAccount:
   # The name of the service account to use.
   # If not set and create is true, a name is generated using the fullname template
   name: ""
-podAnnotations: {}
+podAnnotations: 
+theme: orange
 podSecurityContext:
   fsGroup: 1000
 securityContext:
@@ -62,7 +63,7 @@ configMap:
   create: true
   name: # if blank this will be generated
 app:
-  # theme: default
+  theme: orange
   endpoints:
     catalog: http://retail-store-catalog:80
     carts: http://retail-store-cart-carts:80
