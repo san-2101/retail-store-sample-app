@@ -5,9 +5,9 @@
 
 replicaCount: 1
 image:
-  repository: 905418283302.dkr.ecr.ap-south-1.amazonaws.com/retail-store-ui
+  repository: public.ecr.aws/aws-containers/retail-store-sample-ui
   pullPolicy: Always
-  tag: "dba1989"
+  tag: "1.2.2"
 imagePullSecrets:
   - name: regcred
 nameOverride: ""
