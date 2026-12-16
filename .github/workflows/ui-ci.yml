@@ -1,0 +1,60 @@
+name: UI CI
+
+on:
+  push:
+    branches: [eks-lab]
+    paths: ['src/ui/**']
+  workflow_dispatch:
+
+permissions:
+  id-token: write    # needed for OIDC
+  contents: write    # needed to push the new image tag back to Git
+
+env:
+  AWS_REGION: ap-south-1
+  ECR_REPO: retail-store-ui
+
+jobs:
+  build-and-push:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Configure AWS credentials (OIDC)
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Login to Amazon ECR
+        id: ecr
+        uses: aws-actions/amazon-ecr-login@v2
+
+      - name: Build image
+        run: |
+          IMAGE=${{ steps.ecr.outputs.registry }}/${{ env.ECR_REPO }}:${GITHUB_SHA::7}
+          echo "IMAGE=$IMAGE" >> $GITHUB_ENV
+          docker build -t $IMAGE src/ui
+
+      - name: Scan image with Trivy
+        uses: aquasecurity/trivy-action@0.28.0
+        with:
+          image-ref: ${{ env.IMAGE }}
+          severity: CRITICAL,HIGH
+          exit-code: '0'        # report only for now; change to '1' to block the pipeline
+
+      - name: Push image to ECR
+        run: docker push $IMAGE
+
+      - name: Update Helm values with new image
+        run: |
+          REGISTRY=${{ steps.ecr.outputs.registry }}
+          TAG=${GITHUB_SHA::7}
+          sed -i "0,/^  repository:/s#^  repository:.*#  repository: ${REGISTRY}/${{ env.ECR_REPO }}#" src/ui/chart/values.yaml
+          sed -i "0,/^  tag:/s#^  tag:.*#  tag: \"${TAG}\"#" src/ui/chart/values.yaml
+          git config user.name "github-actions"
+          git config user.email "github-actions@github.com"
+          git add src/ui/chart/values.yaml
+          git commit -m "ci: update ui image to ${TAG} [skip ci]"
+          git push
