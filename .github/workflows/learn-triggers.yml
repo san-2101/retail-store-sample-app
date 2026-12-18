@@ -1,0 +1,19 @@
+name: Learn Triggers
+
+on:
+  push:
+    branches: [eks-lab]
+    paths: ['practice/**']
+  pull_request:
+    branches: [eks-lab]
+
+jobs:
+  show-event:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Which event started me?
+        run: |
+          echo "Event name : ${{ github.event_name }}"
+          echo "Branch/ref : ${{ github.ref }}"
+          echo "Commit SHA : ${{ github.sha }}"
+          echo "Triggered by: ${{ github.actor }}"
