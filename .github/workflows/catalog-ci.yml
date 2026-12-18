@@ -1,0 +1,39 @@
+name: Catalog CI
+
+on:
+  push:
+    branches: [eks-lab]
+    paths: ['src/catalog/**', '.github/workflows/catalog-ci.yml']
+  pull_request:
+    branches: [eks-lab]
+    paths: ['src/catalog/**']
+
+jobs:
+  build-test:
+    runs-on: ubuntu-latest
+
+    defaults:
+      run:
+        working-directory: src/catalog
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: src/catalog/go.mod
+          cache-dependency-path: src/catalog/go.sum
+
+      - name: Download dependencies
+        run: go mod download
+
+      - name: Vet (static checks)
+        run: go vet ./...
+
+      - name: Build
+        run: go build -o catalog main.go
+
+      - name: Test
+        run: go test ./... -v
