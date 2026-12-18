@@ -3,7 +3,7 @@ name: Learn Basics
 on:
   push:
     branches: [eks-lab]
-    paths: ['.github/workflows/learn-basics.yml']
+    paths: ['.github/workflows/ci-basic.yml']
   workflow_dispatch:
 
 jobs:
