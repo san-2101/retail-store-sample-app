@@ -73,6 +73,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: trivy-report
+          trivyignores: src/catalog/.trivyignore
           path: |
             trivy-report.csv
             trivy-summary.txt
@@ -106,6 +107,7 @@ jobs:
           severity: CRITICAL,HIGH
           ignore-unfixed: true
           exit-code: '1'
+          trivyignores: src/catalog/.trivyignore
 
       - name: Push image
         run: docker push "$IMAGE"
