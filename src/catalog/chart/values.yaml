@@ -6,7 +6,7 @@ replicaCount: 1
 image:
   repository: 905418283302.dkr.ecr.ap-south-1.amazonaws.com/retail-catalog
   pullPolicy: Always
-  tag: "d303d0c"
+  tag: "7d524c6"
 imagePullSecrets:
   - name: regcred
 nameOverride: ""
