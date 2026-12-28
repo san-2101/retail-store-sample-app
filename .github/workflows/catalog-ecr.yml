@@ -76,7 +76,27 @@ jobs:
           path: |
             trivy-report.csv
             trivy-summary.txt
+            trivy-report.json
           retention-days: 7
+
+      - name: Show scan summary on the run page
+        if: always()
+        run: |
+          TOTAL=$(jq '[.Results[]?.Vulnerabilities[]?] | length' trivy-report.json)
+          {
+            echo "## 🔍 Trivy scan: \`$IMAGE\`"
+            echo
+            if [ "$TOTAL" -eq 0 ]; then
+              echo "✅ No fixable HIGH or CRITICAL vulnerabilities found."
+            else
+              echo "❌ **$TOTAL fixable HIGH/CRITICAL vulnerabilities.** The image was not pushed."
+              echo
+              echo "| Library | CVE | Severity | Installed | Fixed in |"
+              echo "|---|---|---|---|---|"
+              jq -r '.Results[]?.Vulnerabilities[]? |
+                "| \(.PkgName) | \(.VulnerabilityID) | \(.Severity) | \(.InstalledVersion) | \(.FixedVersion) |"' trivy-report.json
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Trivy gate (blocks on findings)
         uses: aquasecurity/trivy-action@v0.36.0
@@ -128,3 +148,22 @@ jobs:
               - trivy-summary.txt : severity counts
               - trivy-report.csv  : full CVE list (Excel / Google Sheets mein kholo)
           attachments: trivy-summary.txt,trivy-report.csv
+
+      - name: Show scan summary on the run page
+        if: always()
+        run: |
+          TOTAL=$(jq '[.Results[]?.Vulnerabilities[]?] | length' trivy-report.json)
+          {
+            echo "## 🔍 Trivy scan: \`$IMAGE\`"
+            echo
+            if [ "$TOTAL" -eq 0 ]; then
+              echo "✅ No fixable HIGH or CRITICAL vulnerabilities found."
+            else
+              echo "❌ **$TOTAL fixable HIGH/CRITICAL vulnerabilities.** The image was not pushed."
+              echo
+              echo "| Library | CVE | Severity | Installed | Fixed in |"
+              echo "|---|---|---|---|---|"
+              jq -r '.Results[]?.Vulnerabilities[]? |
+                "| \(.PkgName) | \(.VulnerabilityID) | \(.Severity) | \(.InstalledVersion) | \(.FixedVersion) |"' trivy-report.json
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
