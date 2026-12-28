@@ -1,0 +1,42 @@
+name: Notify test
+
+on:
+  push:
+    branches: [eks-lab]
+    paths: ['.github/workflows/notify-test.yml']
+
+jobs:
+  work:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Fail on purpose
+        run: |
+          echo "Ye step jaan-boojh ke fail ho raha hai"
+          exit 1
+
+  notify-on-failure:
+    runs-on: ubuntu-latest
+    needs: [work]
+    if: failure()
+    steps:
+      - name: Send failure email
+        uses: dawidd6/action-send-mail@v25
+        with:
+          server_address: smtp.gmail.com
+          server_port: 465
+          secure: true
+          username: ${{ secrets.MAIL_USERNAME }}
+          password: ${{ secrets.MAIL_PASSWORD }}
+          to: ${{ vars.MAIL_TO }}
+          from: GitHub CI <${{ secrets.MAIL_USERNAME }}>
+          subject: "❌ Pipeline failed: ${{ github.workflow }} on ${{ github.ref_name }}"
+          body: |
+            Pipeline fail ho gayi.
+
+            Repository : ${{ github.repository }}
+            Workflow   : ${{ github.workflow }}
+            Branch     : ${{ github.ref_name }}
+            Commit     : ${{ github.sha }}
+            Pushed by  : ${{ github.actor }}
+
+            Logs: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
