@@ -16,7 +16,7 @@ env:
   ECR_REPOSITORY: retail-catalog
 
 jobs:
-  build-push:
+  build-scan-push:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout code
@@ -38,7 +38,47 @@ jobs:
           echo "IMAGE=$IMAGE" >> "$GITHUB_ENV"
           docker build -t "$IMAGE" src/catalog
 
-      - name: Scan image with Trivy (security gate)
+      - name: Trivy report (JSON, does not block)
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          image-ref: ${{ env.IMAGE }}
+          format: json
+          output: trivy-report.json
+          severity: CRITICAL,HIGH
+          ignore-unfixed: true
+          exit-code: '0'
+
+      - name: Convert report to CSV and summary
+        run: |
+          jq -r '
+            ["Target","Library","CVE","Severity","Installed","Fixed","Title"],
+            (.Results[]? | .Target as $t | .Vulnerabilities[]? |
+              [$t, .PkgName, .VulnerabilityID, .Severity, .InstalledVersion, .FixedVersion, .Title])
+            | @csv' trivy-report.json > trivy-report.csv
+
+          {
+            echo "Image   : $IMAGE"
+            echo "Commit  : $GITHUB_SHA"
+            echo "Scanned : $(date -u)"
+            echo
+            echo "Findings by severity (fixable only):"
+            jq -r '[.Results[]?.Vulnerabilities[]?.Severity] | group_by(.) | map("  \(.[0]): \(length)") | .[]' trivy-report.json
+            echo
+            echo "Total: $(jq '[.Results[]?.Vulnerabilities[]?] | length' trivy-report.json)"
+          } > trivy-summary.txt
+
+          cat trivy-summary.txt
+
+      - name: Upload scan report as artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: trivy-report
+          path: |
+            trivy-report.csv
+            trivy-summary.txt
+          retention-days: 7
+
+      - name: Trivy gate (blocks on findings)
         uses: aquasecurity/trivy-action@v0.36.0
         with:
           image-ref: ${{ env.IMAGE }}
@@ -46,15 +86,27 @@ jobs:
           severity: CRITICAL,HIGH
           ignore-unfixed: true
           exit-code: '1'
+
       - name: Push image
         run: docker push "$IMAGE"
 
   notify-on-failure:
     runs-on: ubuntu-latest
-    needs: [build-push]
+    needs: [build-scan-push]
     if: failure()
     steps:
-      - name: Send failure email
+      - name: Download scan report
+        uses: actions/download-artifact@v4
+        with:
+          name: trivy-report
+        continue-on-error: true
+
+      - name: Make sure attachment files exist
+        run: |
+          [ -f trivy-summary.txt ] || echo "Scan did not run: the pipeline failed before the scan step. Open the logs link." > trivy-summary.txt
+          [ -f trivy-report.csv ]  || echo "Target,Library,CVE,Severity,Installed,Fixed,Title" > trivy-report.csv
+
+      - name: Send failure email with report
         uses: dawidd6/action-send-mail@v25
         with:
           server_address: smtp.gmail.com
@@ -72,4 +124,7 @@ jobs:
             Pushed by : ${{ github.actor }}
             Logs      : ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
 
-            Agar "Scan image with Trivy" step fail hai, to logs mein CVE list dekho.
+            Attachments:
+              - trivy-summary.txt : severity counts
+              - trivy-report.csv  : full CVE list (Excel / Google Sheets mein kholo)
+          attachments: trivy-summary.txt,trivy-report.csv
