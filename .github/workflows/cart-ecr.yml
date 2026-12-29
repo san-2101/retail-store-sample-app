@@ -1,0 +1,190 @@
+name: Cart build and push
+
+on:
+  push:
+    branches: [eks-lab]
+    paths:
+      - 'src/cart/**'
+      - '.github/workflows/cart-ecr.yml'
+
+concurrency:
+  group: cart-pipeline
+  cancel-in-progress: false
+
+env:
+  AWS_REGION: ap-south-1
+  ECR_REPOSITORY: retail-cart
+
+jobs:
+  build-scan-push:
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write
+      contents: read
+    outputs:
+      tag: ${{ steps.build.outputs.tag }}
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Get AWS credentials with OIDC
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Log in to Amazon ECR
+        id: ecr
+        uses: aws-actions/amazon-ecr-login@v2
+
+      - name: Build image
+        id: build
+        run: |
+          TAG="${GITHUB_SHA::7}"
+          IMAGE="${{ steps.ecr.outputs.registry }}/${ECR_REPOSITORY}:${TAG}"
+          echo "IMAGE=$IMAGE" >> "$GITHUB_ENV"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          docker build -t "$IMAGE" src/cart
+
+      - name: Trivy report (JSON, does not block)
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          image-ref: ${{ env.IMAGE }}
+          format: json
+          output: trivy-report.json
+          severity: CRITICAL,HIGH
+          ignore-unfixed: true
+          exit-code: '0'
+          trivyignores: src/cart/.trivyignore
+
+      - name: Convert report to CSV and summary
+        run: |
+          jq -r '
+            ["Target","Library","CVE","Severity","Installed","Fixed","Title"],
+            (.Results[]? | .Target as $t | .Vulnerabilities[]? |
+              [$t, .PkgName, .VulnerabilityID, .Severity, .InstalledVersion, .FixedVersion, .Title])
+            | @csv' trivy-report.json > trivy-report.csv
+          {
+            echo "Image   : $IMAGE"
+            echo "Commit  : $GITHUB_SHA"
+            echo "Scanned : $(date -u)"
+            echo
+            echo "Findings by severity (fixable only):"
+            jq -r '[.Results[]?.Vulnerabilities[]?.Severity] | group_by(.) | map("  \(.[0]): \(length)") | .[]' trivy-report.json
+            echo
+            echo "Total: $(jq '[.Results[]?.Vulnerabilities[]?] | length' trivy-report.json)"
+          } > trivy-summary.txt
+          cat trivy-summary.txt
+
+      - name: Show scan summary on the run page
+        if: always()
+        run: |
+          TOTAL=$(jq '[.Results[]?.Vulnerabilities[]?] | length' trivy-report.json)
+          {
+            echo "## 🔍 Trivy scan: \`$IMAGE\`"
+            echo
+            if [ "$TOTAL" -eq 0 ]; then
+              echo "✅ No fixable HIGH or CRITICAL vulnerabilities found."
+            else
+              echo "❌ **$TOTAL fixable HIGH/CRITICAL vulnerabilities.** The image was not pushed."
+              echo
+              echo "| Library | CVE | Severity | Installed | Fixed in |"
+              echo "|---|---|---|---|---|"
+              jq -r '.Results[]?.Vulnerabilities[]? |
+                "| \(.PkgName) | \(.VulnerabilityID) | \(.Severity) | \(.InstalledVersion) | \(.FixedVersion) |"' trivy-report.json
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload scan report as artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: trivy-report
+          path: |
+            trivy-report.csv
+            trivy-summary.txt
+          retention-days: 7
+
+      - name: Trivy gate (blocks on findings)
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          image-ref: ${{ env.IMAGE }}
+          format: table
+          severity: CRITICAL,HIGH
+          ignore-unfixed: true
+          exit-code: '1'
+          trivyignores: src/cart/.trivyignore
+
+      - name: Push image
+        run: docker push "$IMAGE"
+
+  update-manifest:
+    needs: [build-scan-push]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout eks-lab
+        uses: actions/checkout@v4
+        with:
+          ref: eks-lab
+
+      - name: Write new image tag into values.yaml
+        env:
+          TAG: ${{ needs.build-scan-push.outputs.tag }}
+        run: |
+          yq -i '.image.tag = strenv(TAG) | .image.tag style="double"' src/cart/chart/values.yaml
+          git diff
+
+      - name: Commit and push the change
+        env:
+          TAG: ${{ needs.build-scan-push.outputs.tag }}
+        run: |
+          if git diff --quiet; then
+            echo "Tag already $TAG, nothing to commit."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add src/cart/chart/values.yaml
+          git commit -m "ci: deploy cart ${TAG} [skip ci]"
+          git pull --rebase origin eks-lab
+          git push origin HEAD:eks-lab
+
+  notify-on-failure:
+    runs-on: ubuntu-latest
+    needs: [build-scan-push, update-manifest]
+    if: failure()
+    steps:
+      - name: Download scan report
+        uses: actions/download-artifact@v4
+        with:
+          name: trivy-report
+        continue-on-error: true
+
+      - name: Make sure attachment files exist
+        run: |
+          [ -f trivy-summary.txt ] || echo "Scan did not run: the pipeline failed before the scan step. Open the logs link." > trivy-summary.txt
+          [ -f trivy-report.csv ]  || echo "Target,Library,CVE,Severity,Installed,Fixed,Title" > trivy-report.csv
+
+      - name: Send failure email with report
+        uses: dawidd6/action-send-mail@v25
+        with:
+          server_address: smtp.gmail.com
+          server_port: 465
+          secure: true
+          username: ${{ secrets.MAIL_USERNAME }}
+          password: ${{ secrets.MAIL_PASSWORD }}
+          to: ${{ vars.MAIL_TO }}
+          from: GitHub CI <${{ secrets.MAIL_USERNAME }}>
+          subject: "❌ ${{ github.workflow }} failed on ${{ github.ref_name }}"
+          body: |
+            Cart pipeline fail ho gayi.
+
+            Commit    : ${{ github.sha }}
+            Pushed by : ${{ github.actor }}
+            Logs      : ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+
+            Attachments:
+              - trivy-summary.txt : severity counts
+              - trivy-report.csv  : full CVE list
+          attachments: trivy-summary.txt,trivy-report.csv
