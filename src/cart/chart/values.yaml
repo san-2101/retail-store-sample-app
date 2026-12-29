@@ -6,7 +6,7 @@ replicaCount: 1
 image:
   repository: 905418283302.dkr.ecr.ap-south-1.amazonaws.com/retail-cart
   pullPolicy: Always
-  tag: "1.2.2"
+  tag: "318dbf2"
 imagePullSecrets:
   - name: regcred
 nameOverride: ""
